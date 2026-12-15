@@ -1,0 +1,90 @@
+# One wildcard certificate for *.{$DOMAIN}, obtained via Cloudflare DNS-01:
+# nothing needs to be reachable from the internet.
+# AdGuard rewrites *.{$DOMAIN} -> the server, so names only resolve on the LAN / tailnet.
+
+# Require an Authentik login (domain-wide forward auth, one session for every app using it).
+(sso) {
+	forward_auth authentik-server:9000 {
+		uri /outpost.goauthentik.io/auth/caddy
+		copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid
+		trusted_proxies private_ranges
+	}
+}
+
+*.{$DOMAIN} {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+		resolvers 1.1.1.1
+	}
+
+	# --- Identity ---
+	@auth host auth.{$DOMAIN}
+	handle @auth {
+		reverse_proxy authentik-server:9000
+	}
+
+	# --- Own login (Jellyfin accounts, backed by Authentik LDAP) ---
+	@jellyfin host jellyfin.{$DOMAIN}
+	handle @jellyfin {
+		reverse_proxy jellyfin:8096
+	}
+
+	@requests host requests.{$DOMAIN}
+	handle @requests {
+		reverse_proxy seerr:5055
+	}
+
+	# --- Behind Authentik (apps' own logins disabled) ---
+	@home host home.{$DOMAIN}
+	handle @home {
+		import sso
+		reverse_proxy glance:8080
+	}
+
+	@adguard host adguard.{$DOMAIN}
+	handle @adguard {
+		import sso
+		reverse_proxy adguard:3000
+	}
+
+	@torrent host torrent.{$DOMAIN}
+	handle @torrent {
+		import sso
+		reverse_proxy qbittorrent:8080
+	}
+
+	@prowlarr host prowlarr.{$DOMAIN}
+	handle @prowlarr {
+		import sso
+		reverse_proxy prowlarr:9696
+	}
+
+	@sonarr host sonarr.{$DOMAIN}
+	handle @sonarr {
+		import sso
+		reverse_proxy sonarr:8989
+	}
+
+	@radarr host radarr.{$DOMAIN}
+	handle @radarr {
+		import sso
+		reverse_proxy radarr:7878
+	}
+
+	@subtitles host subtitles.{$DOMAIN}
+	handle @subtitles {
+		import sso
+		reverse_proxy bazarr:6767
+	}
+
+	@cleanup host cleanup.{$DOMAIN}
+	handle @cleanup {
+		import sso
+		reverse_proxy maintainerr:6246
+	}
+
+	# Unknown subdomain: close the connection.
+	handle {
+		abort
+	}
+}

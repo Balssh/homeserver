@@ -1,0 +1,132 @@
+# Folder layout (TRaSH-guides style, one filesystem so hardlinks work):
+#   ${DATA}/torrents/{movies,tv}   qBittorrent downloads, per category
+#   ${DATA}/media/{movies,tv}      library that Jellyfin reads
+# Every *arr sees the same /data path, so paths match across containers.
+
+x-lsio-env: &lsio-env
+  PUID: ${PUID}
+  PGID: ${PGID}
+  TZ: ${TZ}
+
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: jellyfin
+    restart: unless-stopped
+    user: ${PUID}:${PGID}
+    group_add:
+      - "${RENDER_GID}"
+    devices:
+      - /dev/dri:/dev/dri # Intel QuickSync (N100)
+    environment:
+      TZ: ${TZ}
+    ports:
+      - "8096:8096"
+    volumes:
+      - ${APPDATA}/jellyfin/config:/config
+      - ${APPDATA}/jellyfin/cache:/cache
+      - ${DATA}/media:/data/media:ro
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    restart: unless-stopped
+    environment:
+      <<: *lsio-env
+      WEBUI_PORT: 8080
+    # Web UI only via Caddy (behind Authentik); torrent port stays published.
+    ports:
+      - "6881:6881"
+      - "6881:6881/udp"
+    volumes:
+      - ${APPDATA}/qbittorrent:/config
+      - ${DATA}/torrents:/data/torrents
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    restart: unless-stopped
+    environment: *lsio-env
+    volumes:
+      - ${APPDATA}/prowlarr:/config
+
+  flaresolverr:
+    # Solves Cloudflare bot checks for Prowlarr (indexers tagged "flaresolverr"). Internal only.
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    container_name: flaresolverr
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      LOG_LEVEL: info
+
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    restart: unless-stopped
+    environment: *lsio-env
+    volumes:
+      - ${APPDATA}/sonarr:/config
+      - ${DATA}:/data
+
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    restart: unless-stopped
+    environment: *lsio-env
+    volumes:
+      - ${APPDATA}/radarr:/config
+      - ${DATA}:/data
+
+  bazarr:
+    # Subtitles (English + Romanian) for everything Sonarr/Radarr import. UI behind Authentik.
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    restart: unless-stopped
+    environment: *lsio-env
+    volumes:
+      - ${APPDATA}/bazarr:/config
+      - ${DATA}:/data
+
+  decluttarr:
+    # Removes dead (stalled) torrents; Sonarr/Radarr blocklist them and search for another release.
+    # Poorly seeded releases are avoided up front instead: Prowlarr sync profile "Standard" has minimum seeders 10.
+    image: ghcr.io/manimatter/decluttarr:latest
+    container_name: decluttarr
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      LOG_LEVEL: INFO
+      TIMER: 10 # minutes between checks
+      # Stalled = no seeds; removed after max_strikes checks in a row (6 x 10 min = 1 hour).
+      REMOVE_STALLED: '{"max_strikes": 6}'
+      REMOVE_FAILED_DOWNLOADS: "true"
+      REMOVE_METADATA_MISSING: '{"max_strikes": 6}'
+      # Torrents no Sonarr/Radarr queue tracks (e.g. show deleted mid-download) are deleted with their files.
+      # Torrents added by hand in qBittorrent survive only if tagged "Keep".
+      REMOVE_ORPHANS: "true"
+      SONARR: '[{"base_url": "http://sonarr:8989", "api_key": "${SONARR_API_KEY}"}]'
+      RADARR: '[{"base_url": "http://radarr:7878", "api_key": "${RADARR_API_KEY}"}]'
+      # qBittorrent trusts the Docker network (auth bypass), so no credentials.
+      QBITTORRENT: '[{"base_url": "http://qbittorrent:8080"}]'
+
+  seerr:
+    # Request UI (successor of Jellyseerr/Overseerr).
+    image: ghcr.io/seerr-team/seerr:latest
+    container_name: seerr
+    restart: unless-stopped
+    init: true
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ${APPDATA}/seerr:/app/config
+
+  maintainerr:
+    # Deletes watched media via Sonarr/Radarr/Seerr after a grace period (rules in its UI).
+    image: ghcr.io/maintainerr/maintainerr:latest
+    container_name: maintainerr
+    restart: unless-stopped
+    user: ${PUID}:${PGID}
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ${APPDATA}/maintainerr:/opt/data
