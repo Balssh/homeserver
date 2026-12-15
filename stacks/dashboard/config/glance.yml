@@ -1,0 +1,165 @@
+# Glance dashboard: https://home.<DOMAIN>
+# Variables like DOMAIN come from the container environment (see ../compose.yaml and .env).
+server:
+  port: 8080
+
+theme:
+  background-color: 225 14 15
+  primary-color: 157 47 65
+  contrast-multiplier: 1.1
+
+pages:
+  - name: Home
+    hide-desktop-navigation: true
+    columns:
+      - size: small
+        widgets:
+          - type: clock
+            hour-format: 24h
+          - type: server-stats
+            servers:
+              - type: local
+                name: homelab
+          - type: dns-stats
+            service: adguard
+            url: http://adguard:3000
+            username: ${ADGUARD_USER}
+            password: ${ADGUARD_PASSWORD}
+
+      - size: full
+        widgets:
+          # Active downloads, straight from qBittorrent (it trusts the Docker network, so no login).
+          # Used instead of the Sonarr/Radarr queue, which lists a season pack once per episode.
+          - type: custom-api
+            title: Downloading
+            title-url: https://torrent.${DOMAIN}
+            cache: 30s
+            url: http://qbittorrent:8080/api/v2/torrents/info?filter=downloading&sort=added_on&reverse=true
+            template: |
+              {{ $list := .JSON.Array "" }}
+              {{ if eq (len $list) 0 }}
+                <p class="color-subdue">Nothing downloading.</p>
+              {{ else }}
+              <ul class="list list-gap-14 collapsible-container" data-collapse-after="5">
+                {{ range $list }}
+                {{ $pct := mul (.Float "progress") 100.0 }}
+                {{ $eta := .Float "eta" }}
+                {{ $state := .String "state" }}
+                <li>
+                  <div class="flex justify-between gap-10">
+                    <span class="color-highlight text-truncate">{{ .String "name" }}</span>
+                    <span class="shrink-0">{{ printf "%.1f" $pct }}%</span>
+                  </div>
+                  <div class="progress-bar" style="margin-block: 5px;">
+                    <div class="progress-value" style="{{ printf "--percent: %.0f" $pct | safeCSS }}"></div>
+                  </div>
+                  <div class="size-h6 color-subdue">
+                    {{ if eq (.String "category") "tv" }}TV{{ else if eq (.String "category") "movies" }}Movie{{ else }}{{ .String "category" }}{{ end }}
+                    · {{ printf "%.1f" (div (.Float "size") 1000000000.0) }} GB
+                    · {{ printf "%.1f" (div (.Float "dlspeed") 1000000.0) }} MB/s
+                    · {{ .Int "num_seeds" }}/{{ .Int "num_complete" }} seeds ·
+                    {{ if eq $state "stalledDL" }}<span class="color-negative">stalled, no seeds</span>
+                    {{ else if eq $state "metaDL" }}fetching metadata
+                    {{ else if eq $state "queuedDL" }}queued
+                    {{ else if or (eq $state "pausedDL") (eq $state "stoppedDL") }}paused
+                    {{ else if ge $eta 8640000.0 }}∞
+                    {{ else if ge $eta 86400.0 }}{{ $d := toInt (div $eta 86400.0) }}{{ $d }}d {{ toInt (div (sub $eta (mul (toFloat $d) 86400.0)) 3600.0) }}h left
+                    {{ else }}{{ $h := toInt (div $eta 3600.0) }}{{ $h }}h {{ toInt (div (sub $eta (mul (toFloat $h) 3600.0)) 60.0) }}m left{{ end }}
+                  </div>
+                </li>
+                {{ end }}
+              </ul>
+              {{ end }}
+
+          - type: monitor
+            title: Media
+            cache: 1m
+            sites:
+              - title: Jellyfin
+                url: https://jellyfin.${DOMAIN}
+                check-url: http://jellyfin:8096/health
+                icon: di:jellyfin
+              - title: Requests
+                url: https://requests.${DOMAIN}
+                check-url: http://seerr:5055/api/v1/status
+                icon: di:jellyseerr
+              - title: Cleanup
+                url: https://cleanup.${DOMAIN}
+                check-url: http://maintainerr:6246
+                icon: di:maintainerr
+          - type: monitor
+            title: Downloads
+            cache: 1m
+            sites:
+              - title: Sonarr
+                url: https://sonarr.${DOMAIN}
+                check-url: http://sonarr:8989/ping
+                icon: di:sonarr
+              - title: Radarr
+                url: https://radarr.${DOMAIN}
+                check-url: http://radarr:7878/ping
+                icon: di:radarr
+              - title: Bazarr
+                url: https://subtitles.${DOMAIN}
+                check-url: http://bazarr:6767/api/system/ping
+                icon: di:bazarr
+              - title: Prowlarr
+                url: https://prowlarr.${DOMAIN}
+                check-url: http://prowlarr:9696/ping
+                icon: di:prowlarr
+              - title: qBittorrent
+                url: https://torrent.${DOMAIN}
+                check-url: http://qbittorrent:8080
+                icon: di:qbittorrent
+          - type: monitor
+            title: Network
+            cache: 1m
+            sites:
+              - title: AdGuard
+                url: https://adguard.${DOMAIN}
+                check-url: http://adguard:3000
+                icon: di:adguard-home
+              - title: Authentik
+                url: https://auth.${DOMAIN}
+                check-url: http://authentik-server:9000/-/health/live/
+                icon: di:authentik
+              - title: Router
+                url: http://192.168.0.1
+                icon: di:tp-link
+          - type: custom-api
+            title: Coming up (TV)
+            cache: 30m
+            url: http://sonarr:8989/api/v3/calendar?includeSeries=true
+            headers:
+              X-Api-Key: ${SONARR_API_KEY}
+            template: |
+              {{ if eq (len (.JSON.Array "")) 0 }}
+                <p class="color-subdue">Nothing scheduled this week.</p>
+              {{ else }}
+              <ul class="list list-gap-10 collapsible-container" data-collapse-after="6">
+                {{ range .JSON.Array "" }}
+                <li>
+                  <span class="color-highlight">{{ .String "series.title" }}</span>
+                  <span class="color-subdue"> S{{ .Int "seasonNumber" }}E{{ .Int "episodeNumber" }} · {{ .String "title" }}</span>
+                  <div class="size-h6 color-subdue">{{ .String "airDateUtc" | parseTime "rfc3339" | toRelativeTime }}</div>
+                </li>
+                {{ end }}
+              </ul>
+              {{ end }}
+
+      - size: small
+        widgets:
+          - type: docker-containers
+            hide-by-default: false
+          - type: bookmarks
+            groups:
+              - title: Admin
+                links:
+                  - title: Authentik admin
+                    url: https://auth.${DOMAIN}/if/admin/
+                  - title: Tailscale
+                    url: https://login.tailscale.com/admin/machines
+                  - title: Cloudflare
+                    url: https://dash.cloudflare.com
+                  - title: homeserver repo
+                    url: https://github.com/Balssh/homeserver

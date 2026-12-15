@@ -1,0 +1,8 @@
+# Entry point: `docker compose up -d` from the repo root brings up every stack.
+# Stacks share this project's default network, so Caddy can reach services by name.
+include:
+  - stacks/auth/compose.yaml
+  - stacks/network/compose.yaml
+  - stacks/media/compose.yaml
+  - stacks/dashboard/compose.yaml
+  - stacks/proxy/compose.yaml

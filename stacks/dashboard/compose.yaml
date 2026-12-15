@@ -1,0 +1,16 @@
+services:
+  glance:
+    image: glanceapp/glance:latest
+    container_name: glance
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      DOMAIN: ${DOMAIN}
+      ADGUARD_USER: ${ADGUARD_USER}
+      ADGUARD_PASSWORD: ${ADGUARD_PASSWORD}
+      JELLYFIN_API_KEY: ${JELLYFIN_API_KEY}
+      SONARR_API_KEY: ${SONARR_API_KEY}
+      RADARR_API_KEY: ${RADARR_API_KEY}
+    volumes:
+      - ./config:/app/config:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
